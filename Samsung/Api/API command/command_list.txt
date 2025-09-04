@@ -1,0 +1,16 @@
+How to use api.py
+
+1. Type the api.py url in postman and your route
+Ex: 
+	http://127.0.0.1:5000/read_sensor //for read data from user
+	http://10.5.68.116:5000/access_sensor_last?limit=5 //access 5 sensor data last
+
+
+2. send json with template:
+{
+    "tds":123.4,
+    "ph":7.12,
+    "turbidity":1.234,
+    "device":"esp32-1",
+    "timestamp": "2025-02-15T12:30:00.000Z"
+}

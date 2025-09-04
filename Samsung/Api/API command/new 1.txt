@@ -1,0 +1,105 @@
+# app_no_db.py
+from flask import Flask, request, jsonify
+from datetime import datetime
+import math
+
+app = Flask(__name__)
+
+# Simpel storage di memory (hanya untuk testing / development)
+# Format tiap item: {"device_id": "...", "ph": float, "tds": float, "turbidity": float, "timestamp": datetime, "meta": {...}}
+READINGS = []
+
+def validate_payload(data: dict):
+    """
+    Validasi sederhana:
+      - Pastikan ada field ph, tds, turbidity
+      - Konversi ke float
+      - Cek rentang ph 0-14 dan non-negatif untuk tds/turbidity
+    Mengembalikan (True, cleaned_dict) jika valid, atau (False, error_message) jika tidak.
+    """
+    required = ["ph", "tds", "turbidity"]
+    for key in required:
+        if key not in data:
+            return False, f"Field '{key}' required"
+
+    try:
+        ph = float(data["ph"])
+        tds = float(data["tds"])
+        turbidity = float(data["turbidity"])
+    except (TypeError, ValueError):
+        return False, "Fields ph/tds/turbidity harus angka (convertible to float)"
+
+    if not (0.0 <= ph <= 14.0):
+        return False, "Nilai ph harus di antara 0 dan 14"
+    if tds < 0:
+        return False, "TDS tidak boleh negatif"
+    if turbidity < 0:
+        return False, "Turbidity tidak boleh negatif"
+
+    device_id = str(data.get("device_id", "unknown"))
+    # simpan field lain ke meta (misal temperature)
+    meta = {}
+    for k, v in data.items():
+        if k not in required and k != "device_id":
+            # jika bisa konversi ke float, simpan sebagai angka; kalau tidak, simpan apa adanya
+            try:
+                meta[k] = float(v)
+                if math.isfinite(meta[k]) is False:
+                    meta[k] = v
+            except Exception:
+                meta[k] = v
+
+    cleaned = {
+        "device_id": device_id,
+        "ph": ph,
+        "tds": tds,
+        "turbidity": turbidity,
+        "meta": meta
+    }
+    return True, cleaned
+
+@app.route("/api/v1/readings", methods=["POST"])
+def add_reading():
+    # Pastikan request JSON
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "Request harus JSON"}), 400
+
+    payload = request.get_json()
+    ok, result = validate_payload(payload)
+    if not ok:
+        return jsonify({"ok": False, "error": result}), 400
+
+    # tambahkan timestamp UTC
+    doc = result
+    doc["timestamp"] = datetime.utcnow()
+
+    # simpan ke list memory
+    READINGS.append(doc)
+
+    return jsonify({"ok": True, "message": "Reading disimpan (memory)", "data": doc}), 201
+
+@app.route("/api/v1/readings/latest", methods=["GET"])
+def latest_readings():
+    # query param: device_id (opsional), limit
+    device_id = request.args.get("device_id")
+    try:
+        limit = int(request.args.get("limit", 10))
+    except ValueError:
+        limit = 10
+
+    # filter dan sort manual
+    filtered = [r for r in READINGS if (device_id is None or r["device_id"] == device_id)]
+    # sort by timestamp descending
+    filtered_sorted = sorted(filtered, key=lambda x: x["timestamp"], reverse=True)
+    result = []
+    for r in filtered_sorted[:limit]:
+        # serializable: ubah datetime ke ISO string
+        item = r.copy()
+        item["timestamp"] = item["timestamp"].isoformat() + "Z"
+        result.append(item)
+
+    return jsonify({"ok": True, "count": len(result), "data": result})
+
+if __name__ == "__main__":
+    # hanya untuk development; gunakan gunicorn/uvicorn di production
+    app.run(host="0.0.0.0", port=5000, debug=True)
